@@ -270,12 +270,20 @@ class IMAPConnector(GmailIMAPConnector):
         since: Optional[datetime] = None,
         cursor: Optional[str] = None,
     ) -> Iterator[Document]:
-        for doc in super().sync(since=since, cursor=cursor):
-            doc.source = self.connector_id
-            doc.doc_id = doc.doc_id.replace("gmail:", f"{self.connector_id}:", 1)
-            # A generic mailbox must not link every result to Gmail.
-            doc.url = ""
-            yield doc
+        docs = super().sync(since=since, cursor=cursor)
+        try:
+            for doc in docs:
+                doc.source = self.connector_id
+                doc.doc_id = doc.doc_id.replace("gmail:", f"{self.connector_id}:", 1)
+                # A generic mailbox must not link every result to Gmail.
+                doc.url = ""
+                yield doc
+        finally:
+            # Close the wrapped generator explicitly so its ``finally`` logs
+            # out of the IMAP session as soon as this sync is closed early.
+            # Relying on garbage collection is not enough: some CPython 3.12
+            # patch releases keep the inner iterator alive after close().
+            docs.close()
 
     def mcp_tools(self) -> list:
         """Do not expose Gmail-branded live tools for non-Gmail mailboxes."""

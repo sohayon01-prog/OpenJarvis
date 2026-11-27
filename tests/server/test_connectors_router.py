@@ -560,8 +560,18 @@ def test_connect_granola_invalid_key_returns_400_keeps_existing(
     import json
     from unittest.mock import patch
 
+    from openjarvis.server.connectors_router import (
+        _ensure_connectors_registered,
+        _instances,
+    )
+
+    # The root conftest empties ConnectorRegistry, and the router refills it
+    # on the first request by *reloading* each connector module. That reload
+    # would re-bind ``_granola_api_validate_key`` and silently undo the patch
+    # below, sending a real request to the Granola API. Refill it first.
+    _ensure_connectors_registered()
+
     from openjarvis.connectors.granola import GranolaConnector, GranolaKeyError
-    from openjarvis.server.connectors_router import _instances
 
     creds = tmp_path / "granola.json"
     creds.write_text(json.dumps({"token": "grl_real_existing_key"}))
@@ -709,10 +719,33 @@ def test_connect_weather_requires_location(app, tmp_path: Path) -> None:
         _instances.pop("weather", None)
 
 
-def test_connect_news_rss_requires_and_persists_feeds(app, tmp_path: Path) -> None:
+def test_connect_news_rss_requires_and_persists_feeds(
+    app, tmp_path: Path, monkeypatch
+) -> None:
     """A local connector with required setup cannot claim success for ``{}``."""
+    import socket
+
     from openjarvis.connectors.news_rss import NewsRSSConnector
     from openjarvis.server.connectors_router import _instances
+
+    # Feed validation resolves the hostname to pin public IPs. Answer that
+    # lookup locally so the test does not depend on DNS being available.
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "example.com":
+            return [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    socket.IPPROTO_TCP,
+                    "",
+                    ("93.184.215.14", port),
+                )
+            ]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
     path = tmp_path / "news_rss.json"
     instance = NewsRSSConnector(config_path=str(path))
